@@ -29,8 +29,8 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
     }
 
     private var usbManager: UsbManager? = null
-    private var serialPort: UsbSerialPort? = null
-    private var isConnected = false
+    @Volatile private var serialPort: UsbSerialPort? = null
+    @Volatile private var isConnected = false
     private val readBuffer = ConcurrentLinkedQueue<Byte>()
     private var readJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
