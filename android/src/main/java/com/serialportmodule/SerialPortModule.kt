@@ -35,7 +35,9 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
     private var readJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     
-    private var permissionPromise: Promise? = null
+    private class PendingPermission(val promise: Promise, val baudRate: Int)
+
+    private var pendingPermission: PendingPermission? = null
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -50,20 +52,20 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
                         }
 
                         val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                        val pending = pendingPermission
+                        pendingPermission = null
                         
                         if (granted && device != null) {
                             // Permission granted, complete connection
                             scope.launch {
                                 try {
-                                    openDeviceInternal(device, permissionPromise)
+                                    openDeviceInternal(device, pending?.promise, pending?.baudRate ?: 115200)
                                 } catch (e: Exception) {
-                                    permissionPromise?.reject("OPEN_ERROR", e.message, e)
+                                    pending?.promise?.reject("OPEN_ERROR", e.message, e)
                                 }
-                                permissionPromise = null
                             }
                         } else {
-                            permissionPromise?.reject("PERMISSION_DENIED", "USB permission denied")
-                            permissionPromise = null
+                            pending?.promise?.reject("PERMISSION_DENIED", "USB permission denied")
                         }
                     }
                 }
@@ -175,7 +177,7 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
     }
 
     private fun requestPermission(device: UsbDevice, promise: Promise, baudRate: Int = 115200) {
-        permissionPromise = promise
+        pendingPermission = PendingPermission(promise, baudRate)
         
         // UsbManager fills EXTRA_DEVICE / EXTRA_PERMISSION_GRANTED into the intent,
         // so the PendingIntent must be mutable. Mutable PendingIntents must wrap an
