@@ -43,6 +43,9 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
         val openOnGrant: Boolean
     )
 
+    // Only one permission request can be in flight; guarded by permissionLock
+    // (written from the RN bridge thread, read by the receiver on the main thread).
+    private val permissionLock = Any()
     private var pendingPermission: PendingPermission? = null
 
     private val usbReceiver = object : BroadcastReceiver() {
@@ -58,8 +61,9 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
                         }
 
                         val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                        val pending = pendingPermission
-                        pendingPermission = null
+                        val pending = synchronized(permissionLock) {
+                            pendingPermission.also { pendingPermission = null }
+                        }
                         
                         if (granted && device != null && pending?.openOnGrant == false) {
                             pending.promise.resolve(null)
@@ -206,7 +210,13 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
     }
 
     private fun requestUsbPermission(device: UsbDevice, promise: Promise, baudRate: Int, openOnGrant: Boolean) {
-        pendingPermission = PendingPermission(promise, baudRate, openOnGrant)
+        synchronized(permissionLock) {
+            if (pendingPermission != null) {
+                promise.reject("PERMISSION_PENDING", "Another USB permission request is already in progress")
+                return
+            }
+            pendingPermission = PendingPermission(promise, baudRate, openOnGrant)
+        }
         
         // UsbManager fills EXTRA_DEVICE / EXTRA_PERMISSION_GRANTED into the intent,
         // so the PendingIntent must be mutable. Mutable PendingIntents must wrap an
