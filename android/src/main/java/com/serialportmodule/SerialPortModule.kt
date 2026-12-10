@@ -35,7 +35,13 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
     private var readJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     
-    private class PendingPermission(val promise: Promise, val baudRate: Int)
+    // openOnGrant = true: connect() flow, open the port once permission is granted.
+    // openOnGrant = false: requestPermission() flow, only resolve the promise.
+    private class PendingPermission(
+        val promise: Promise,
+        val baudRate: Int,
+        val openOnGrant: Boolean
+    )
 
     private var pendingPermission: PendingPermission? = null
 
@@ -55,7 +61,9 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
                         val pending = pendingPermission
                         pendingPermission = null
                         
-                        if (granted && device != null) {
+                        if (granted && device != null && pending?.openOnGrant == false) {
+                            pending.promise.resolve(null)
+                        } else if (granted && device != null) {
                             // Permission granted, complete connection
                             scope.launch {
                                 try {
@@ -114,8 +122,6 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
             val devices = Arguments.createArray()
 
             for (device in deviceList.values) {
-                requestPermission(device, promise)
-
                 val deviceInfo = Arguments.createMap().apply {
                     putString("deviceName", device.deviceName)
                     putInt("vendorId", device.vendorId)
@@ -125,6 +131,7 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
                     putString("serialNumber", device.serialNumber ?: "")
                     putInt("deviceClass", device.deviceClass)
                     putInt("deviceSubclass", device.deviceSubclass)
+                    putBoolean("hasPermission", usbManager?.hasPermission(device) == true)
                 }
                 devices.pushMap(deviceInfo)
             }
@@ -168,7 +175,7 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
             if (usbManager?.hasPermission(targetDevice) == true) {
                 openDeviceInternal(targetDevice, promise, baudRate)
             } else {
-                requestPermission(targetDevice, promise, baudRate)
+                requestUsbPermission(targetDevice, promise, baudRate, openOnGrant = true)
             }
 
         } catch (e: Exception) {
@@ -176,8 +183,30 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
         }
     }
 
-    private fun requestPermission(device: UsbDevice, promise: Promise, baudRate: Int = 115200) {
-        pendingPermission = PendingPermission(promise, baudRate)
+    @ReactMethod
+    fun requestPermission(device: ReadableMap, promise: Promise) {
+        try {
+            val deviceName = if (device.hasKey("deviceName")) device.getString("deviceName") else null
+            val targetDevice = usbManager?.deviceList?.values?.find { it.deviceName == deviceName }
+
+            if (targetDevice == null) {
+                promise.reject("NO_DEVICE", "USB device not found: $deviceName")
+                return
+            }
+
+            if (usbManager?.hasPermission(targetDevice) == true) {
+                promise.resolve(null)
+                return
+            }
+
+            requestUsbPermission(targetDevice, promise, 115200, openOnGrant = false)
+        } catch (e: Exception) {
+            promise.reject("PERMISSION_ERROR", "Permission request failed: ${e.message}", e)
+        }
+    }
+
+    private fun requestUsbPermission(device: UsbDevice, promise: Promise, baudRate: Int, openOnGrant: Boolean) {
+        pendingPermission = PendingPermission(promise, baudRate, openOnGrant)
         
         // UsbManager fills EXTRA_DEVICE / EXTRA_PERMISSION_GRANTED into the intent,
         // so the PendingIntent must be mutable. Mutable PendingIntents must wrap an

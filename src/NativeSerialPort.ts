@@ -27,6 +27,7 @@ export interface USBDevice {
   deviceClass: number;
   deviceSubclass: number;
   portCount: number;
+  hasPermission: boolean;
 }
 
 export interface ConnectionResult {

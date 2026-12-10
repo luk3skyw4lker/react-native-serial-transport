@@ -23,6 +23,8 @@ declare module 'react-native-serial-transport' {
 		deviceSubclass: number;
 		/** Number of available ports */
 		portCount: number;
+		/** Whether the app already holds USB permission for this device */
+		hasPermission: boolean;
 	}
 
 	/**
