@@ -177,16 +177,19 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
     private fun requestPermission(device: UsbDevice, promise: Promise, baudRate: Int = 115200) {
         permissionPromise = promise
         
+        // UsbManager fills EXTRA_DEVICE / EXTRA_PERMISSION_GRANTED into the intent,
+        // so the PendingIntent must be mutable. Mutable PendingIntents must wrap an
+        // explicit intent (enforced on Android 14+), hence setPackage().
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_MUTABLE
         } else {
             0
         }
-        
+
         val permissionIntent = PendingIntent.getBroadcast(
             reactApplicationContext,
             0,
-            Intent(ACTION_USB_PERMISSION),
+            Intent(ACTION_USB_PERMISSION).setPackage(reactApplicationContext.packageName),
             flags
         )
         
