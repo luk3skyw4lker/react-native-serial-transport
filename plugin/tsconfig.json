@@ -1,8 +1,8 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "outDir": "..",
-    "rootDir": "..",
+    "outDir": "build",
+    "rootDir": ".",
     "module": "commonjs",
     "target": "es2019",
     "lib": ["es2019"],
@@ -12,6 +12,6 @@
     "esModuleInterop": true,
     "noEmit": false
   },
-  "include": ["../app.plugin.ts", "*.ts"],
+  "include": ["*.ts"],
   "exclude": ["**/__tests__", "**/__fixtures__", "build"]
 }
