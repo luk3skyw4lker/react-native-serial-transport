@@ -15,6 +15,7 @@ import com.hoho.android.usbserial.driver.UsbSerialProber
 import kotlinx.coroutines.*
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 
 class SerialPortModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -26,12 +27,17 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
         private const val EVENT_USB_DETACHED = "onUsbDetached"
         private const val EVENT_DATA_RECEIVED = "onDataReceived"
         private const val EVENT_ERROR = "onError"
+        // Upper bound on bytes buffered natively while JS is not calling read().
+        private const val MAX_READ_BUFFER_BYTES = 1024 * 1024
     }
 
     private var usbManager: UsbManager? = null
     @Volatile private var serialPort: UsbSerialPort? = null
     @Volatile private var isConnected = false
     private val readBuffer = ConcurrentLinkedQueue<Byte>()
+    // ConcurrentLinkedQueue.size() is O(n), so track the size separately.
+    private val readBufferSize = AtomicInteger(0)
+    @Volatile private var readBufferOverflowReported = false
     private var readJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     
@@ -270,6 +276,7 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
                 port.rts = true
 
                 isConnected = true
+                readBufferOverflowReported = false
                 startReading()
 
                 promise?.resolve(Arguments.createMap().apply {
@@ -324,6 +331,7 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
                 while (System.currentTimeMillis() - startTime < timeout) {
                     val byte = readBuffer.poll()
                     if (byte != null) {
+                        readBufferSize.decrementAndGet()
                         result.pushInt(byte.toInt() and 0xFF)
                     } else {
                         delay(1)
@@ -384,7 +392,7 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun flush(promise: Promise) {
-        readBuffer.clear()
+        clearReadBuffer()
         promise.resolve(true)
     }
 
@@ -395,7 +403,7 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
             serialPort?.close()
             serialPort = null
             isConnected = false
-            readBuffer.clear()
+            clearReadBuffer()
             promise?.resolve(true)
         } catch (e: Exception) {
             promise?.reject("DISCONNECT_ERROR", e.message, e)
@@ -411,8 +419,25 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
                     val numBytesRead = serialPort?.read(buffer, 100) ?: 0
                     
                     if (numBytesRead > 0) {
+                        var dropped = false
                         for (i in 0 until numBytesRead) {
                             readBuffer.offer(buffer[i])
+                            if (readBufferSize.incrementAndGet() > MAX_READ_BUFFER_BYTES) {
+                                // Drop the oldest byte to keep memory bounded.
+                                if (readBuffer.poll() != null) readBufferSize.decrementAndGet()
+                                dropped = true
+                            }
+                        }
+                        if (dropped && !readBufferOverflowReported) {
+                            readBufferOverflowReported = true
+                            withContext(Dispatchers.Main) {
+                                sendEvent(EVENT_ERROR, Arguments.createMap().apply {
+                                    putString(
+                                        "message",
+                                        "Read buffer overflow: more than $MAX_READ_BUFFER_BYTES bytes unread, dropping oldest data"
+                                    )
+                                })
+                            }
                         }
                     }
                     
@@ -428,6 +453,12 @@ class SerialPortModule(reactContext: ReactApplicationContext) :
                     break
                 }
             }
+        }
+    }
+
+    private fun clearReadBuffer() {
+        while (readBuffer.poll() != null) {
+            readBufferSize.decrementAndGet()
         }
     }
 
